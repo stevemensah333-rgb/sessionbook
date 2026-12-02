@@ -5,16 +5,15 @@ from zoneinfo import ZoneInfo
 from fastapi import FastAPI
 from sqlalchemy import select
 
-from app.database import AsyncSessionLocal, Base, engine
+from app.database import AsyncSessionLocal, engine
 from app.models import Provider, Slot
 from app.routers import tools
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-
+    # The schema belongs to Alembic (`alembic upgrade head`). On an
+    # unmigrated database this query fails and the app refuses to start.
     async with AsyncSessionLocal() as session:
         if await session.scalar(select(Slot.id).limit(1)) is None:
             provider = Provider(name="SessionBook Provider")
