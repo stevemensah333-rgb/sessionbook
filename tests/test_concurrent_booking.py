@@ -3,87 +3,23 @@
 These tests run against a real PostgreSQL database, never SQLite: SQLite
 ignores `SELECT ... FOR UPDATE`, so a race test there would prove nothing.
 
-Start the throwaway test database first:
-
-    docker compose up -d postgres-test
-
-Override the connection with TEST_DATABASE_URL if you need to.
+The database fixtures live in tests/conftest.py.
 """
 
 import asyncio
-import os
-from datetime import datetime, timedelta, timezone
-
 import httpx
 import pytest
-import pytest_asyncio
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.database import Base, get_db
+from app.database import get_db
 from app.main import app
-from app.models import Booking, Provider, Slot
-
-TEST_DATABASE_URL = os.environ.get(
-    "TEST_DATABASE_URL",
-    "postgresql+asyncpg://sessionbook_user:localdevpassword@localhost:5433/sessionbook_test",
-)
+from app.models import Booking, Slot
+from tests.conftest import POOL_SIZE
 
 CONCURRENT_CALLERS = 10
 SLOT_TAKEN = "That slot was just taken, would you like another time?"
-
-
-@pytest_asyncio.fixture
-async def engine():
-    if not TEST_DATABASE_URL.startswith("postgresql"):
-        pytest.fail("These tests need PostgreSQL. SQLite ignores SELECT ... FOR UPDATE.")
-
-    # One pooled connection per caller, so every request really holds its own
-    # transaction and nobody waits for a free connection instead of the lock.
-    engine = create_async_engine(
-        TEST_DATABASE_URL, pool_size=CONCURRENT_CALLERS, max_overflow=0
-    )
-    try:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.drop_all)
-            await conn.run_sync(Base.metadata.create_all)
-    except OSError as exc:
-        await engine.dispose()
-        pytest.fail(
-            f"Can't reach the test database at {TEST_DATABASE_URL} ({exc}). "
-            "Run `docker compose up -d postgres-test` first."
-        )
-
-    yield engine
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
-
-
-@pytest_asyncio.fixture
-async def session_factory(engine):
-    return async_sessionmaker(engine, expire_on_commit=False)
-
-
-@pytest_asyncio.fixture
-async def open_slot(session_factory) -> int:
-    """One provider with one open slot. Returns the slot id."""
-    async with session_factory() as session:
-        provider = Provider(name="Test Provider")
-        session.add(provider)
-        await session.flush()
-        start = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=1)
-        slot = Slot(
-            provider_id=provider.id,
-            start_time=start,
-            end_time=start + timedelta(minutes=30),
-            is_booked=False,
-        )
-        session.add(slot)
-        await session.commit()
-        return slot.id
+assert POOL_SIZE >= CONCURRENT_CALLERS, "each caller needs its own connection"
 
 
 async def test_ten_callers_racing_for_one_slot_get_exactly_one_booking(
