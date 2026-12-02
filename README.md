@@ -63,8 +63,8 @@ source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env   # then fill in your real ASSEMBLYAI_API_KEY
 
-# 2. Database
-docker compose up -d
+# 2. Database (migrations own the schema; the app won't start until you've run them)
+docker compose up -d --wait postgres
 alembic upgrade head
 python -m scripts.seed
 
@@ -107,7 +107,12 @@ What they prove:
 - **`tests/test_phone_normalization.py`: phone numbers are normalised.**
   Spaces, dashes, dots and brackets are stripped and a leading `+` is kept,
   so `+233 (20) 123-4567` is stored as `+233201234567`. Anything that
-  isn't 7 to 15 digits afterwards is refused.
+  isn't 7 to 15 digits afterwards gets a `422` with a `spoken_reprompt`
+  ("Sorry, could you repeat your phone number?") so the agent asks again,
+  and the slot stays open.
+- **`tests/test_startup.py`: migrations own the schema.** Starting the app
+  against an empty database creates no tables and fails, instead of quietly
+  building a schema Alembic doesn't know about.
 
 The race test pauses each request for 50 ms between reading the slot and
 writing the booking, so the requests really overlap. Checked by breaking the
