@@ -32,6 +32,17 @@ async def test_ten_callers_racing_for_one_slot_get_exactly_one_booking(
 
     async def racing_db():
         async with session_factory() as session:
+            # Widen the gap between reading the slot and writing the booking.
+            # Without this the window is so short that even a version with no
+            # protection at all usually gets lucky. With it, any caller that
+            # isn't blocked by the row lock will see the slot as open.
+            real_flush = session.flush
+
+            async def slow_flush(*args, **kwargs):
+                await asyncio.sleep(0.05)
+                return await real_flush(*args, **kwargs)
+
+            session.flush = slow_flush
             await start_line.wait()
             yield session
 
