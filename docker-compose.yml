@@ -10,5 +10,23 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
 
+  # Throwaway database for the test suite. Runs on tmpfs, so every
+  # `docker compose up` starts empty and nothing touches pgdata.
+  postgres-test:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: sessionbook_test
+      POSTGRES_USER: sessionbook_user
+      POSTGRES_PASSWORD: localdevpassword
+    ports:
+      - "5433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sessionbook_user -d sessionbook_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
 volumes:
   pgdata:

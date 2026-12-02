@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 
@@ -11,9 +12,11 @@ from app.schemas import (
     BookingRequest,
 )
 from app.services import booking_service
-from app.services.booking_service import SlotAlreadyBookedError
+from app.services.booking_service import InvalidPhoneError, SlotAlreadyBookedError
 
 router = APIRouter(prefix="/tools", tags=["tools"])
+
+PHONE_REPROMPT = "Sorry, could you repeat your phone number?"
 
 
 @router.post("/get_today")
@@ -45,6 +48,13 @@ async def book_slot(
             slot_id=request.slot_id,
             caller_name=request.caller_name,
             caller_phone=request.caller_phone,
+        )
+    except InvalidPhoneError as exc:
+        # A mis-heard number isn't a system failure: give the agent a line to
+        # say so it asks again, and leave the slot open for the retry.
+        return JSONResponse(
+            status_code=422,
+            content={"detail": str(exc), "spoken_reprompt": PHONE_REPROMPT},
         )
     except SlotAlreadyBookedError:
         raise HTTPException(

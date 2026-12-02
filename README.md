@@ -1,4 +1,3 @@
-```markdown
 # SessionBook
 
 A FastAPI backend for booking appointments, wired to an AI voice agent (AssemblyAI) so callers can check availability and book a session over a real phone call.
@@ -64,8 +63,8 @@ source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env   # then fill in your real ASSEMBLYAI_API_KEY
 
-# 2. Database
-docker compose up -d
+# 2. Database (migrations own the schema; the app won't start until you've run them)
+docker compose up -d --wait postgres
 alembic upgrade head
 python -m scripts.seed
 
@@ -79,6 +78,54 @@ Test it directly, no AI involved:
 curl http://localhost:8000/health
 curl -X POST http://localhost:8000/tools/check_availability \
   -H "Content-Type: application/json" -d '{"date": "2026-09-25"}'
+```
+
+## Tests
+
+The tests run against a real PostgreSQL database, never SQLite: SQLite
+ignores `SELECT ... FOR UPDATE`, so a race test there would prove nothing.
+`docker-compose.yml` has a throwaway `postgres-test` service on port 5433
+for this; it lives in memory and starts empty every time.
+
+```bash
+docker compose up -d --wait postgres-test
+venv/bin/pytest -v
+```
+
+Set `TEST_DATABASE_URL` to use a different database.
+
+What they prove:
+
+- **`tests/test_concurrent_booking.py`: a slot can't be double-booked.**
+  Ten callers try to book the same slot at the same moment through
+  `/tools/book_slot`, each with its own database session and connection.
+  Exactly one gets a confirmation code, the other nine get the
+  `409 "That slot was just taken, would you like another time?"` the voice
+  agent knows how to say, and the database holds exactly one booking.
+  A second test skips the lock and writes a duplicate booking straight to
+  the table; the `UNIQUE` constraint on `bookings.slot_id` rejects it.
+- **`tests/test_phone_normalization.py`: phone numbers are normalised.**
+  Spaces, dashes, dots and brackets are stripped and a leading `+` is kept,
+  so `+233 (20) 123-4567` is stored as `+233201234567`. Anything that
+  isn't 7 to 15 digits afterwards gets a `422` with a `spoken_reprompt`
+  ("Sorry, could you repeat your phone number?") so the agent asks again,
+  and the slot stays open.
+- **`tests/test_startup.py`: migrations own the schema.** Starting the app
+  against an empty database creates no tables and fails, instead of quietly
+  building a schema Alembic doesn't know about.
+
+The race test pauses each request for 50 ms between reading the slot and
+writing the booking, so the requests really overlap. Checked by breaking the
+code on purpose: with the row lock and the `UNIQUE` constraint both removed,
+it fails every time (7 to 10 bookings for one slot); with either one alone,
+it passes.
+
+To check the migrations build the schema on an empty database (recreating
+the container empties it):
+
+```bash
+docker compose up -d --wait --force-recreate postgres-test
+venv/bin/alembic -x url=postgresql+psycopg2://sessionbook_user:localdevpassword@localhost:5433/sessionbook_test upgrade head
 ```
 
 ## Wiring up the voice agent
@@ -150,4 +197,3 @@ See `.env.example`. Requires `DATABASE_URL` (async, `postgresql+asyncpg://...`),
 - `/tools/cancel_booking` and `/tools/reschedule` endpoints
 - SMS/email confirmation on booking
 - API-key protection on the tool endpoints
-```

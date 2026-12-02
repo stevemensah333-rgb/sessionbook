@@ -16,6 +16,26 @@ class SlotAlreadyBookedError(Exception):
     pass
 
 
+class InvalidPhoneError(ValueError):
+    pass
+
+
+_PHONE_SEPARATORS = str.maketrans("", "", "-.()")
+
+
+def normalize_phone(raw: str) -> str:
+    """Strip spaces, dashes, dots and brackets; keep a leading +.
+
+    Callers' numbers come from speech-to-text, so the format varies. What's
+    left must be an optional leading + followed by 7 to 15 digits.
+    """
+    phone = "".join(raw.split()).translate(_PHONE_SEPARATORS)
+    digits = phone[1:] if phone.startswith("+") else phone
+    if not (digits.isascii() and digits.isdigit()) or not 7 <= len(digits) <= 15:
+        raise InvalidPhoneError("Caller phone must contain 7 to 15 digits")
+    return phone
+
+
 def get_today() -> date:
     return datetime.now(PROVIDER_TZ).date()
 
@@ -54,10 +74,7 @@ async def check_availability(db: AsyncSession, target_date: date) -> list[Availa
 async def book_slot(
     db: AsyncSession, slot_id: int, caller_name: str, caller_phone: str
 ) -> BookingConfirmation:
-    normalized_phone = "".join(caller_phone.split())
-    digits = normalized_phone[1:] if normalized_phone.startswith("+") else normalized_phone
-    if not digits.isdigit() or not 7 <= len(digits) <= 15:
-        raise ValueError("Caller phone must contain 7 to 15 digits")
+    normalized_phone = normalize_phone(caller_phone)
 
     async with db.begin():
         result = await db.execute(

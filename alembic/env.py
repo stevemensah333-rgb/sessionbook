@@ -23,6 +23,12 @@ if config.config_file_name is not None:
 # target_metadata = mymodel.Base.metadata
 target_metadata = Base.metadata
 
+# Point Alembic at another database without editing alembic.ini:
+#   alembic -x url=postgresql+psycopg2://user:pass@host:port/db upgrade head
+_url_override = context.get_x_argument(as_dictionary=True).get("url")
+if _url_override:
+    config.set_main_option("sqlalchemy.url", _url_override)
+
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
 # my_important_option = config.get_main_option("my_important_option")
