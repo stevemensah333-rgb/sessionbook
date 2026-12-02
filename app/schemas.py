@@ -17,7 +17,10 @@ class AvailabilitySlot(BaseModel):
 class BookingRequest(BaseModel):
     slot_id: int
     caller_name: str = Field(min_length=1, max_length=100)
-    caller_phone: str = Field(min_length=7, max_length=20)
+    # Raw, as transcribed. Formatting characters are stripped by
+    # booking_service.normalize_phone, which leaves at most 16 characters
+    # (a + and 15 digits) for the 20-character column.
+    caller_phone: str = Field(min_length=7, max_length=40)
 
 
 class BookingConfirmation(BaseModel):
