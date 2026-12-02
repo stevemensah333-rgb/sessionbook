@@ -16,6 +16,10 @@ class SlotAlreadyBookedError(Exception):
     pass
 
 
+class InvalidPhoneError(ValueError):
+    pass
+
+
 _PHONE_SEPARATORS = str.maketrans("", "", "-.()")
 
 
@@ -28,7 +32,7 @@ def normalize_phone(raw: str) -> str:
     phone = "".join(raw.split()).translate(_PHONE_SEPARATORS)
     digits = phone[1:] if phone.startswith("+") else phone
     if not (digits.isascii() and digits.isdigit()) or not 7 <= len(digits) <= 15:
-        raise ValueError("Caller phone must contain 7 to 15 digits")
+        raise InvalidPhoneError("Caller phone must contain 7 to 15 digits")
     return phone
 
 

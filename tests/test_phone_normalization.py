@@ -9,8 +9,27 @@ from sqlalchemy import select
 
 from app.database import get_db
 from app.main import app
-from app.models import Booking
-from app.services.booking_service import normalize_phone
+from app.models import Booking, Slot
+from app.services.booking_service import InvalidPhoneError, normalize_phone
+
+PHONE_REPROMPT = "Sorry, could you repeat your phone number?"
+
+
+async def post_booking(session_factory, slot_id, phone):
+    async def test_db():
+        async with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = test_db
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.post(
+                "/tools/book_slot",
+                json={"slot_id": slot_id, "caller_name": "Ama", "caller_phone": phone},
+            )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
 
 
 @pytest.mark.parametrize(
@@ -48,7 +67,7 @@ def test_formatted_numbers_are_normalised(raw, expected):
     ],
 )
 def test_invalid_numbers_are_rejected(raw):
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidPhoneError):
         normalize_phone(raw)
 
 
@@ -64,26 +83,36 @@ def test_invalid_numbers_are_rejected(raw):
 async def test_booking_stores_the_normalised_number(
     session_factory, open_slot, raw, expected
 ):
-    async def test_db():
-        async with session_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_db] = test_db
-    try:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.post(
-                "/tools/book_slot",
-                json={
-                    "slot_id": open_slot,
-                    "caller_name": "Ama",
-                    "caller_phone": raw,
-                },
-            )
-    finally:
-        app.dependency_overrides.pop(get_db, None)
+    response = await post_booking(session_factory, open_slot, raw)
 
     assert response.status_code == 200, response.text
     async with session_factory() as session:
         booking = await session.scalar(select(Booking).where(Booking.slot_id == open_slot))
     assert booking.caller_phone == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "12345",              # too short, even before normalising
+        "020 123 456x",       # a letter left after normalising
+        "zero two zero one",  # transcribed as words
+        "",
+    ],
+)
+async def test_bad_number_asks_the_caller_to_repeat_it(session_factory, open_slot, raw):
+    response = await post_booking(session_factory, open_slot, raw)
+
+    # A 422 the agent can act on: it says the reprompt and asks again,
+    # instead of telling the caller something went wrong.
+    assert response.status_code == 422, response.text
+    body = response.json()
+    assert body["spoken_reprompt"] == PHONE_REPROMPT
+    assert "phone" in body["detail"].lower()
+
+    # Nothing was booked, and the slot is still open for the retry.
+    async with session_factory() as session:
+        booking = await session.scalar(select(Booking).where(Booking.slot_id == open_slot))
+        slot = await session.get(Slot, open_slot)
+    assert booking is None
+    assert slot.is_booked is False
